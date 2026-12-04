@@ -21,7 +21,7 @@ export async function generateWebWatchlistCommentary(input: {
 
   const symbols = input.watchlist.map((stock) => stock.code);
   const [quotes, market] = await Promise.all([
-    fetchStockQuotes({ symbols, refresh: true }),
+    fetchStockQuotes({ symbols, refresh: true, userEmail: input.userEmail || undefined }),
     fetchMarketIndex({ refresh: true })
   ]);
 

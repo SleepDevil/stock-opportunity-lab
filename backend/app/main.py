@@ -85,6 +85,7 @@ from app.services.notification_settings import load_notification_settings, norma
 from app.services.notifications import send_feishu_card, send_feishu_tip
 from app.services.news_theme import empty_news_theme_scan, load_news_theme_scan, run_news_theme_scan
 from app.services.quant_engine import list_quant_runs, load_quant_run, quant_strategy_catalog, run_quant_backtest
+from app.services.realtime_sell_signals import schedule_realtime_sell_signal_check
 from app.services.recommendation_performance import build_recommendation_performance
 from app.services.screen_generation import generate_screen_response
 from app.services.screen_report_store import load_screen_report_snapshot, list_screen_report_snapshot_dates
@@ -654,13 +655,15 @@ def stock_search(query: str, date: str | None = None, refresh: bool = False, lim
 
 
 @app.get("/api/stock-quotes", response_model=StockQuotesResponse)
-def stock_quotes(symbols: str, refresh: bool = False) -> StockQuotesResponse:
+def stock_quotes(symbols: str, refresh: bool = False, user_email: str | None = None) -> StockQuotesResponse:
+    """获取自选股实时报价，并对命中白名单的用户在后台触发盘中卖出信号检测。"""
     try:
         result = load_stock_quotes(
             CONFIG,
             symbols=[symbol for symbol in symbols.split(",") if symbol.strip()],
             refresh=refresh,
         )
+        schedule_realtime_sell_signal_check(CONFIG, result, user_email)
         return StockQuotesResponse(**result)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

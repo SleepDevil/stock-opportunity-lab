@@ -17,6 +17,7 @@ def send_feishu_tip(
     config: AppConfig | None = None,
     timeout: float = 8.0,
 ) -> bool:
+    """通过飞书机器人向指定用户（open_id 或邮箱）发送私信文本通知。"""
     recipient = (user_email or "").strip()
     if not recipient:
         return False
@@ -29,10 +30,19 @@ def send_feishu_tip(
 
     try:
         token = tenant_access_token(app_id, app_secret, timeout=timeout)
-        open_id = user_open_id_by_email(recipient, token, timeout=timeout)
-        if not open_id:
+        normalized = normalize_feishu_recipient(recipient)
+        if not normalized:
             return False
-        return send_text_message(open_id, msg, token, timeout=timeout)
+        try:
+            open_id = user_open_id_by_email(normalized, token, timeout=timeout)
+        except Exception:
+            open_id = None
+        if open_id:
+            return send_text_message(open_id, msg, token, timeout=timeout)
+        # 当应用未开通 contact:user.id:readonly 通讯录权限时，直接降级按 email 投递私信。
+        if "@" in normalized:
+            return send_text_message_by_email(normalized, msg, token, timeout=timeout)
+        return False
     except Exception:
         return False
 
@@ -115,11 +125,28 @@ def resolve_open_chat_id(chat_id: str, token: str, *, timeout: float = 8.0) -> s
 
 
 def send_text_message(open_id: str, msg: str, token: str, *, timeout: float = 8.0) -> bool:
+    """按飞书 open_id 发送文本私信。"""
     content = json.dumps({"text": f'<at user_id="{open_id}"></at> {msg}'}, ensure_ascii=False)
     response = post_json(
         f"{FEISHU_API_BASE}/im/v1/messages?receive_id_type=open_id",
         {
             "receive_id": open_id,
+            "msg_type": "text",
+            "content": content,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=timeout,
+    )
+    return response.get("code") == 0
+
+
+def send_text_message_by_email(email: str, msg: str, token: str, *, timeout: float = 8.0) -> bool:
+    """在缺少通讯录权限时直接按飞书 receive_id_type=email 发送文本私信。"""
+    content = json.dumps({"text": msg}, ensure_ascii=False)
+    response = post_json(
+        f"{FEISHU_API_BASE}/im/v1/messages?receive_id_type=email",
+        {
+            "receive_id": email,
             "msg_type": "text",
             "content": content,
         },

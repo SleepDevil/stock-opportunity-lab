@@ -177,8 +177,12 @@ export function DesktopWidgetPage() {
   const watchedSymbols = useMemo(() => watchlist.map((stock) => stock.code), [watchlist]);
 
   const quotesQuery = useQuery({
-    queryKey: ['desktop-widget', 'stock-quotes', watchedSymbols],
-    queryFn: ({ signal }) => fetchStockQuotes({ symbols: watchedSymbols, signal }),
+    queryKey: ['desktop-widget', 'stock-quotes', watchedSymbols, userEmail],
+    queryFn: ({ signal }) => fetchStockQuotes({
+      symbols: watchedSymbols,
+      userEmail: userEmail || undefined,
+      signal
+    }),
     enabled: watchedSymbols.length > 0,
     staleTime: 10_000,
     refetchInterval: () => desktopQuoteRefreshInterval(new Date()),

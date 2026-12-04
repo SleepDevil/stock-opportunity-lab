@@ -395,14 +395,22 @@ export function fetchStockSearch(input: {
     .finally(() => window.clearTimeout(timeoutId));
 }
 
+/**
+ * 获取多只股票的实时报价，可选附带当前登录邮箱供后端白名单用户触发盘中卖出提醒。
+ */
 export function fetchStockQuotes(input: {
   symbols: string[];
   refresh?: boolean;
+  userEmail?: string;
   signal?: AbortSignal;
 }): Promise<StockQuotesResponse> {
   const params = new URLSearchParams({ symbols: input.symbols.join(',') });
   if (input.refresh) {
     params.set('refresh', 'true');
+  }
+  const normalizedEmail = input.userEmail?.trim();
+  if (normalizedEmail) {
+    params.set('user_email', normalizedEmail);
   }
   return request<StockQuotesResponse>(`/api/stock-quotes?${params.toString()}`, { signal: input.signal });
 }
