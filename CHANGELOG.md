@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/SleepDevil/stock-opportunity-lab/compare/desktop-v0.3.0...desktop-v0.3.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* add Tencent realtime quote fallback when EastMoney disconnects ([c97a6c9](https://github.com/SleepDevil/stock-opportunity-lab/commit/c97a6c9a8023542d02d8c180117a782c0285d0c6))
+
 ## [0.3.0](https://github.com/SleepDevil/stock-opportunity-lab/compare/desktop-v0.2.0...desktop-v0.3.0) (2026-12-04)
 
 
