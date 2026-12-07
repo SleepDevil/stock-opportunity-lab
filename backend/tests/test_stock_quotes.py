@@ -345,3 +345,35 @@ def test_selected_quotes_fall_back_to_system_curl(monkeypatch) -> None:
     assert rows[0]["code"] == "000001"
     assert rows[0]["price"] == 10.25
     assert len(curl_urls) == 1
+
+
+def test_selected_quotes_fall_back_to_tencent_when_eastmoney_disconnects(monkeypatch) -> None:
+    """验证东方财富 urllib 与 curl 均断连（如 curl 52）时，自动无缝切换腾讯实时行情。"""
+    monkeypatch.setattr(
+        stock_quotes,
+        "read_json_response",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("empty reply")),
+    )
+    monkeypatch.setattr(
+        stock_quotes,
+        "read_json_with_curl",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("exit status 52")),
+    )
+    sample_tencent = (
+        'v_sh605488="1~福莱新材~605488~44.51~45.50~44.51~2226~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~'
+        '20261207092648~-0.99~-2.18~44.51~44.51~44.51/2226/9907926~2226~991~0.07~0~0~0~0~0~132.85~133.53";\n'
+    )
+    monkeypatch.setattr(stock_quotes, "fetch_tencent_raw_quotes", lambda *_args, **_kwargs: sample_tencent)
+
+    rows = stock_quotes.fetch_eastmoney_selected_quotes(["605488"])
+
+    assert len(rows) == 1
+    assert rows[0]["code"] == "605488"
+    assert rows[0]["name"] == "福莱新材"
+    assert rows[0]["price"] == pytest.approx(44.51)
+    assert rows[0]["previous_close"] == pytest.approx(45.50)
+    assert rows[0]["pct_change"] == pytest.approx(-2.18)
+    assert rows[0]["amount"] == pytest.approx(9_907_926.0)
+    assert rows[0]["volume"] == pytest.approx(2226.0)
+    assert rows[0]["updated_at"] == "2026-12-07T09:26:48+08:00"
+

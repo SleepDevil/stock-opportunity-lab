@@ -17,7 +17,9 @@ from app.services.notifications import send_feishu_tip
 from app.services.stock_quotes import (
     SHANGHAI_TZ,
     eastmoney_quote_row,
+    fetch_tencent_raw_quotes,
     optional_number,
+    parse_tencent_quote_lines,
     read_json_response,
     read_json_with_curl,
 )
@@ -303,6 +305,19 @@ def fetch_benchmark_quotes(secids: list[str] | None = None, timeout: float = 4.0
             }
         except Exception as exc:
             last_error = exc
+
+    try:
+        tencent_symbols = [
+            f"{'sh' if secid.startswith('1.') else 'sz'}{secid.split('.', 1)[1]}"
+            for secid in target_secids
+            if "." in secid
+        ]
+        raw_text = fetch_tencent_raw_quotes(tencent_symbols, timeout=timeout)
+        parsed = parse_tencent_quote_lines(raw_text)
+        if parsed:
+            return {str(row.get("code") or "").zfill(6): row for row in parsed}
+    except Exception as exc:
+        last_error = exc
     raise RuntimeError(f"Benchmark quotes unavailable: {last_error}") from last_error
 
 

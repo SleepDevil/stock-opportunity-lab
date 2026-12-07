@@ -176,6 +176,13 @@ def fetch_eastmoney_selected_quotes(codes: list[str]) -> list[dict[str, Any]]:
             return [eastmoney_quote_row(row) for row in raw_rows if isinstance(row, dict)]
         except Exception as exc:
             last_error = exc
+
+    try:
+        rows = fetch_tencent_selected_quotes(codes)
+        if rows:
+            return rows
+    except Exception as exc:
+        last_error = exc
     raise RuntimeError(f"EastMoney selected quote request failed: {last_error}") from last_error
 
 
@@ -308,6 +315,11 @@ def fetch_eastmoney_market_index_quote() -> dict[str, Any]:
             return eastmoney_market_index_quote_from_rows(rows)
         except Exception as exc:
             last_error = exc
+
+    try:
+        return fetch_tencent_market_index_quote()
+    except Exception as exc:
+        last_error = exc
     raise RuntimeError(f"EastMoney index quote request failed: {last_error}") from last_error
 
 
@@ -678,3 +690,116 @@ def clean_text(value: Any) -> str:
     if value is None or pd.isna(value):
         return ""
     return str(value).strip()
+
+
+def tencent_quote_symbol(code: str) -> str:
+    """将 6 位证券代码转换为腾讯行情接口使用的带市场前缀代码。"""
+    normalized = normalize_stock_code(code)
+    if normalized.startswith(("5", "6")):
+        return f"sh{normalized}"
+    if normalized.startswith(("4", "8", "9")):
+        return f"bj{normalized}"
+    return f"sz{normalized}"
+
+
+def fetch_tencent_raw_quotes(tencent_symbols: list[str], timeout: float = 5.0) -> str:
+    """请求腾讯 qt.gtimg.cn 实时行情接口，urllib 失败时自动回退系统 curl。"""
+    url = f"https://qt.gtimg.cn/q={','.join(tencent_symbols)}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "*/*",
+            "Referer": "https://gu.qq.com/",
+            "User-Agent": "Mozilla/5.0 StockOpportunityLab/0.1",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=verified_ssl_context()) as response:
+            return response.read().decode("gbk", errors="ignore")
+    except Exception:
+        completed = subprocess.run(
+            ["curl", "--silent", "--show-error", "--fail", "--max-time", str(int(timeout)), url],
+            check=True,
+            capture_output=True,
+            timeout=timeout + 2,
+        )
+        return completed.stdout.decode("gbk", errors="ignore")
+
+
+def parse_tencent_quote_lines(raw_text: str) -> list[dict[str, Any]]:
+    """解析腾讯实时行情响应文本为与东方财富一致的标准报价字典列表。"""
+    rows: list[dict[str, Any]] = []
+    for line in raw_text.splitlines():
+        if '="' not in line:
+            continue
+        payload = line.split('="', 1)[1].rsplit('"', 1)[0]
+        parts = payload.split("~")
+        if len(parts) < 39:
+            continue
+        code = str(parts[2] or "").strip().zfill(6)
+        price = optional_number(parts[3])
+        if not code or price is None or price <= 0:
+            continue
+
+        # 腾讯字段 [35] 形如 "价/量(手)/额(元)"，优先取精确到元的成交额，缺失时回退 [37]（万元）。
+        amount: float | None = None
+        summary_parts = str(parts[35]).split("/")
+        if len(summary_parts) >= 3:
+            amount = optional_number(summary_parts[2])
+        if amount is None:
+            amount_wan = optional_number(parts[37])
+            if amount_wan is not None:
+                amount = amount_wan * 10_000.0
+
+        float_cap_yi = optional_number(parts[44]) if len(parts) > 44 else None
+        total_cap_yi = optional_number(parts[45]) if len(parts) > 45 else None
+        updated_at: str | None = None
+        raw_ts = str(parts[30] or "").strip()
+        if len(raw_ts) == 14 and raw_ts.isdigit():
+            try:
+                updated_at = datetime.strptime(raw_ts, "%Y%m%d%H%M%S").replace(tzinfo=SHANGHAI_TZ).isoformat(timespec="seconds")
+            except ValueError:
+                updated_at = None
+
+        rows.append(
+            {
+                "code": code,
+                "name": clean_text(parts[1]),
+                "price": price,
+                "pct_change": optional_number(parts[32]),
+                "change": optional_number(parts[31]),
+                "volume": optional_number(parts[6]),
+                "amount": amount,
+                "turnover": optional_number(parts[38]),
+                "high": optional_number(parts[33]),
+                "low": optional_number(parts[34]),
+                "open": optional_number(parts[5]),
+                "previous_close": optional_number(parts[4]),
+                "total_market_cap": total_cap_yi * 1e8 if total_cap_yi is not None else None,
+                "float_market_cap": float_cap_yi * 1e8 if float_cap_yi is not None else None,
+                "updated_at": updated_at,
+            }
+        )
+    return rows
+
+
+def fetch_tencent_selected_quotes(codes: list[str], timeout: float = 5.0) -> list[dict[str, Any]]:
+    """通过腾讯行情接口批量获取自选股实时报价，作为东方财富断连时的无缝兜底。"""
+    symbols = [tencent_quote_symbol(code) for code in codes]
+    raw_text = fetch_tencent_raw_quotes(symbols, timeout=timeout)
+    return parse_tencent_quote_lines(raw_text)
+
+
+def fetch_tencent_market_index_quote(timeout: float = 5.0) -> dict[str, Any]:
+    """通过腾讯行情接口获取上证指数报价及沪深两市合计成交额。"""
+    raw_text = fetch_tencent_raw_quotes(["sh000001", "sz399001"], timeout=timeout)
+    rows = parse_tencent_quote_lines(raw_text)
+    shanghai = next((row for row in rows if row.get("code") == MARKET_INDEX_CODE), None)
+    shenzhen = next((row for row in rows if row.get("code") == SHENZHEN_INDEX_CODE), None)
+    if shanghai is None or shanghai.get("amount") is None:
+        raise RuntimeError("腾讯上证指数报价返回空数据")
+    if shenzhen is None or shenzhen.get("amount") is None:
+        raise RuntimeError("腾讯深市成交额返回空数据")
+    quote = dict(shanghai)
+    quote["amount"] = float(shanghai["amount"]) + float(shenzhen["amount"])
+    return quote
